@@ -87,9 +87,9 @@ export async function finalizeSession(
 
     const params = getCurrentParams(ctx.state, rawMessages, ctx.logger)
     const totalSessionTokens = getCurrentTokenUsage(ctx.state, rawMessages)
-    const sessionMessageIds = rawMessages
-        .filter((msg) => !isIgnoredUserMessage(msg))
-        .map((msg) => msg.info.id)
+    const sessionMessages = rawMessages.filter(
+        (msg) => !(msg.info.role === "user" && isIgnoredUserMessage(msg)),
+    )
 
     await sendCompressNotification(
         ctx.client,
@@ -100,7 +100,7 @@ export async function finalizeSession(
         entries,
         batchTopic,
         totalSessionTokens,
-        sessionMessageIds,
+        sessionMessages,
         params,
     )
 }
