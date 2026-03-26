@@ -14,6 +14,7 @@ import {
     createCommandExecuteHandler,
     createSystemPromptHandler,
     createTextCompleteHandler,
+    createToolExecuteBeforeHandler,
 } from "./lib/hooks"
 import { configureClientAuth, isSecureMode } from "./lib/auth"
 
@@ -87,6 +88,7 @@ const plugin: Plugin = (async (ctx) => {
             ctx.directory,
             hostPermissions,
         ),
+        "tool.execute.before": createToolExecuteBeforeHandler(state, logger, config),
         tool: {
             ...(config.compress.permission !== "deny" && {
                 compress:

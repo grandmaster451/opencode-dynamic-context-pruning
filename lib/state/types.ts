@@ -105,4 +105,13 @@ export interface SessionState {
     variant: string | undefined
     modelContextLimit: number | undefined
     systemPromptTokens: number | undefined
+    autoCompress: AutoCompressState
+}
+
+export interface AutoCompressState {
+    isAutoCompressing: boolean
+    autoCompressRetries: number
+    lastAutoCompressAttempt: number
+    recursionBreakTimeout: number
+    pendingUrgentNudge: string | null
 }

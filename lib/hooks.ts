@@ -8,6 +8,7 @@ import {
     prune,
     syncCompressionBlocks,
     injectCompressNudges,
+    injectUrgentNudge,
     injectMessageIds,
     injectExtendedSubAgentResults,
     stripStaleMetadata,
@@ -32,6 +33,13 @@ import { compressPermission, syncCompressPermissionState } from "./shared-utils"
 import { ensureSessionInitialized } from "./state/state"
 import { cacheSystemPromptTokens } from "./ui/utils"
 import type { PromptStore } from "./prompts/store"
+import { autoCompressConfig } from "./config"
+import {
+    calculateContextPercent,
+    getThresholdForModel,
+    setAutoCompressing,
+    resetAutoCompressState,
+} from "./state/state"
 
 const INTERNAL_AGENT_SIGNATURES = [
     "You are a title generator",
@@ -144,6 +152,9 @@ export function createChatMessageTransformHandler(
         syncToolCache(state, config, logger, output.messages)
         buildToolIdList(state, output.messages)
         prune(state, logger, config, output.messages)
+        if (state.autoCompress.pendingUrgentNudge) {
+            injectUrgentNudge(state, output.messages, calculateContextPercent(state), getThresholdForModel(state.variant))
+        }
         await injectExtendedSubAgentResults(
             client,
             state,
@@ -164,6 +175,14 @@ export function createChatMessageTransformHandler(
         injectMessageIds(state, config, output.messages, compressionPriorities)
         applyManualPrompt(state, output.messages, logger)
         stripStaleMetadata(output.messages)
+        if (state.autoCompress.isAutoCompressing) {
+            const hasCompress = output.messages.some(msg => 
+                msg.parts.some(part => part.type === "tool" && part.name === "compress")
+            )
+            if (hasCompress) {
+                resetAutoCompressState(state)
+            }
+        }
 
         if (state.sessionId) {
             await logger.saveContext(state.sessionId, output.messages)
@@ -292,5 +311,61 @@ export function createTextCompleteHandler() {
         output: { text: string },
     ) => {
         output.text = stripHallucinationsFromString(output.text)
+    }
+}
+
+export function createToolExecuteBeforeHandler(
+    state: SessionState,
+    logger: Logger,
+    config: PluginConfig,
+) {
+    return async (
+        input: { tool: string; sessionID: string; callID: string; args: any },
+        output: { args: any },
+    ) => {
+        if (!config.autoCompress?.enabled) {
+            return
+        }
+
+        if (state.autoCompress.isAutoCompressing) {
+            if (input.tool !== "compress") {
+                logger.debug("Blocking non-compress tool during auto-compress", {
+                    tool: input.tool,
+                    isAutoCompressing: state.autoCompress.isAutoCompressing,
+                })
+                state.autoCompress.pendingUrgentNudge = "BLOCKED"
+            }
+            return
+        }
+
+        const contextPercent = calculateContextPercent(state)
+        const threshold = getThresholdForModel(state.variant)
+
+        if (contextPercent >= threshold) {
+            if (state.autoCompress.autoCompressRetries >= autoCompressConfig.maxRetries) {
+                logger.warn("Auto-compress max retries reached", {
+                    retries: state.autoCompress.autoCompressRetries,
+                    maxRetries: autoCompressConfig.maxRetries,
+                })
+
+                if (autoCompressConfig.fallbackAction === "block_tool") {
+                    throw new Error(
+                        `Context limit (${Math.round(contextPercent * 100)}%) reached. Please compress before continuing.`,
+                    )
+                }
+                return
+            }
+
+            setAutoCompressing(state, true)
+            state.autoCompress.autoCompressRetries++
+            state.autoCompress.lastAutoCompressAttempt = Date.now()
+            state.autoCompress.pendingUrgentNudge = "TRIGGERED"
+
+            logger.info("Auto-compress triggered", {
+                contextPercent: Math.round(contextPercent * 100),
+                threshold: Math.round(threshold * 100),
+                retry: state.autoCompress.autoCompressRetries,
+            })
+        }
     }
 }

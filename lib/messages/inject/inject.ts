@@ -21,6 +21,7 @@ import {
     getIterationNudgeThreshold,
     getNudgeFrequency,
     getModelInfo,
+    injectAnchoredNudge,
     isContextOverLimits,
 } from "./utils"
 
@@ -134,6 +135,35 @@ export const injectCompressNudges = (
     if (anchorsChanged) {
         void saveSessionState(state, logger)
     }
+}
+
+export function injectUrgentNudge(
+    state: SessionState,
+    messages: WithParts[],
+    currentPercent: number,
+    threshold: number,
+): void {
+    if (!state.autoCompress.pendingUrgentNudge) {
+        return
+    }
+
+    const lastMessage = findLastNonIgnoredMessage(messages)
+    if (!lastMessage) {
+        return
+    }
+
+    const urgentNudge = `\n\n[URGENT AUTO-COMPRESS] Context usage at ${Math.round(currentPercent * 100)}% (threshold: ${Math.round(threshold * 100)}%)
+
+Your context window is nearly full. To prevent information loss:
+1. Call the \`compress\` tool IMMEDIATELY before any other operation
+2. Do NOT continue with other tasks
+3. Use default compression settings
+
+This is automated context management triggered at ${Math.round(currentPercent * 100)}% capacity.
+`.trim()
+
+    injectAnchoredNudge(lastMessage.message, urgentNudge)
+    state.autoCompress.pendingUrgentNudge = null
 }
 
 export const injectMessageIds = (

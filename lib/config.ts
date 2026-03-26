@@ -54,6 +54,15 @@ export interface ExperimentalConfig {
     customPrompts: boolean
 }
 
+export interface AutoCompressConfig {
+    enabled: boolean
+    triggerThreshold: number
+    maxRetries: number
+    recursionBreakTimeout: number
+    fallbackAction: "block_tool" | "allow" | "nudge_only"
+    modelThresholds: Record<string, number>
+}
+
 export interface PluginConfig {
     enabled: boolean
     debug: boolean
@@ -69,6 +78,7 @@ export interface PluginConfig {
         deduplication: Deduplication
         purgeErrors: PurgeErrors
     }
+    autoCompress: AutoCompressConfig
 }
 
 type CompressOverride = Partial<CompressConfig>
@@ -130,6 +140,13 @@ export const VALID_CONFIG_KEYS = new Set([
     "strategies.purgeErrors.enabled",
     "strategies.purgeErrors.turns",
     "strategies.purgeErrors.protectedTools",
+    "autoCompress",
+    "autoCompress.enabled",
+    "autoCompress.triggerThreshold",
+    "autoCompress.maxRetries",
+    "autoCompress.recursionBreakTimeout",
+    "autoCompress.fallbackAction",
+    "autoCompress.modelThresholds",
 ])
 
 function getConfigKeyPaths(obj: Record<string, any>, prefix = ""): string[] {
@@ -683,7 +700,22 @@ const defaultConfig: PluginConfig = {
             protectedTools: [],
         },
     },
+    autoCompress: {
+        enabled: true,
+        triggerThreshold: 0.70,
+        maxRetries: 2,
+        recursionBreakTimeout: 5000,
+        fallbackAction: "block_tool",
+        modelThresholds: {
+            "claude-3-5-sonnet": 0.75,
+            "gpt-4o": 0.70,
+            "gpt-4-turbo": 0.65,
+            "default": 0.70,
+        },
+    },
 }
+
+export const autoCompressConfig: AutoCompressConfig = defaultConfig.autoCompress
 
 const GLOBAL_CONFIG_DIR = process.env.XDG_CONFIG_HOME
     ? join(process.env.XDG_CONFIG_HOME, "opencode")
@@ -877,6 +909,22 @@ function mergeExperimental(
     }
 }
 
+function mergeAutoCompress(
+    base: PluginConfig["autoCompress"],
+    override?: Partial<PluginConfig["autoCompress"]>,
+): PluginConfig["autoCompress"] {
+    if (override === undefined) return base
+
+    return {
+        enabled: override.enabled ?? base.enabled,
+        triggerThreshold: override.triggerThreshold ?? base.triggerThreshold,
+        maxRetries: override.maxRetries ?? base.maxRetries,
+        recursionBreakTimeout: override.recursionBreakTimeout ?? base.recursionBreakTimeout,
+        fallbackAction: override.fallbackAction ?? base.fallbackAction,
+        modelThresholds: { ...base.modelThresholds, ...(override.modelThresholds ?? {}) },
+    }
+}
+
 function deepCloneConfig(config: PluginConfig): PluginConfig {
     return {
         ...config,
@@ -928,6 +976,7 @@ function mergeLayer(config: PluginConfig, data: Record<string, any>): PluginConf
         ],
         compress: mergeCompress(config.compress, data.compress as CompressOverride),
         strategies: mergeStrategies(config.strategies, data.strategies as any),
+        autoCompress: mergeAutoCompress(config.autoCompress, data.autoCompress as any),
     }
 }
 

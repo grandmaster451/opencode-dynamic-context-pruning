@@ -1,4 +1,4 @@
-import type { SessionState, ToolParameterEntry, WithParts } from "./types"
+import type { SessionState, ToolParameterEntry, WithParts, AutoCompressState } from "./types"
 import type { Logger } from "../logger"
 import { loadSessionState, saveSessionState } from "./persistence"
 import {
@@ -12,6 +12,7 @@ import {
     collectTurnNudgeAnchors,
 } from "./utils"
 import { getLastUserMessage } from "../shared-utils"
+import { autoCompressConfig } from "../config"
 
 export const checkSession = async (
     client: any,
@@ -94,6 +95,7 @@ export function createSessionState(): SessionState {
         variant: undefined,
         modelContextLimit: undefined,
         systemPromptTokens: undefined,
+        autoCompress: createAutoCompressState(),
     }
 }
 
@@ -129,6 +131,7 @@ export function resetSessionState(state: SessionState): void {
     state.variant = undefined
     state.modelContextLimit = undefined
     state.systemPromptTokens = undefined
+    state.autoCompress = createAutoCompressState()
 }
 
 export async function ensureSessionInitialized(
@@ -176,5 +179,61 @@ export async function ensureSessionInitialized(
     state.stats = {
         pruneTokenCounter: persisted.stats?.pruneTokenCounter || 0,
         totalPruneTokens: persisted.stats?.totalPruneTokens || 0,
+    }
+}
+
+let autoCompressTimeout: NodeJS.Timeout | null = null
+
+export function setAutoCompressing(state: SessionState, value: boolean): void {
+    state.autoCompress.isAutoCompressing = value
+
+    if (autoCompressTimeout) {
+        clearTimeout(autoCompressTimeout)
+        autoCompressTimeout = null
+    }
+
+    if (value) {
+        autoCompressTimeout = setTimeout(() => {
+            if (state.autoCompress.isAutoCompressing) {
+                console.warn("[DCP] Auto-compress timeout, force resetting")
+                resetAutoCompressState(state)
+            }
+        }, state.autoCompress.recursionBreakTimeout)
+    }
+}
+
+export function resetAutoCompressState(state: SessionState): void {
+    state.autoCompress.isAutoCompressing = false
+    state.autoCompress.autoCompressRetries = 0
+    state.autoCompress.lastAutoCompressAttempt = 0
+    state.autoCompress.pendingUrgentNudge = null
+
+    if (autoCompressTimeout) {
+        clearTimeout(autoCompressTimeout)
+        autoCompressTimeout = null
+    }
+}
+
+export function calculateContextPercent(state: SessionState): number {
+    if (!state.modelContextLimit || state.modelContextLimit === 0) {
+        return 0
+    }
+
+    const usedTokens = state.prune.tools.get("totalTokens") || 0
+    return usedTokens / state.modelContextLimit
+}
+
+export function getThresholdForModel(variant: string | undefined): number {
+    if (!variant) return autoCompressConfig.modelThresholds["default"]
+    return autoCompressConfig.modelThresholds[variant] ?? autoCompressConfig.modelThresholds["default"]
+}
+
+export function createAutoCompressState(): AutoCompressState {
+    return {
+        isAutoCompressing: false,
+        autoCompressRetries: 0,
+        lastAutoCompressAttempt: 0,
+        recursionBreakTimeout: autoCompressConfig.recursionBreakTimeout,
+        pendingUrgentNudge: null,
     }
 }
